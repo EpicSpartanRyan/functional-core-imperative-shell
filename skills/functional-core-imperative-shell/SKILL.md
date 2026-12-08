@@ -65,7 +65,7 @@ If a function both decides something and touches the outside world, split it. Th
 - **Closures as encapsulation** — a function that builds private state and returns closures over it. "A closure is a poor man's object, and an object is a poor man's closure" — Anton van Straaten's koan.
 - **Memoization** — cache a pure function's results by input, so an expensive computation runs once per input. Term coined by Donald Michie (1968). Only safe for pure functions.
 - **Lazy evaluation** — compute a value only when it is first needed; pure code is also safe to parallelize automatically.
-- **Monads** — both videos name them as the hard part without explaining them: a pattern for sequencing steps that carry context (absence, failure, I/O) while the functions stay pure. In practice you meet them as `Option`/`Maybe`, `Result`/`Either`, and IO wrappers. The lineage is Moggi's computational lambda calculus (1989/1991), adapted for Haskell by Wadler.
+- **Monads** — the first two videos name them as the hard part without explaining them: a pattern for sequencing steps that carry context (absence, failure, I/O) while the functions stay pure. In practice you meet them as `Option`/`Maybe`, `Result`/`Either`, and IO wrappers. The lineage is Moggi's computational lambda calculus (1989/1991), adapted for Haskell by Wadler.
 
 ### From the second video (CodeAesthetic, "Dear Functional Bros")
 
@@ -82,9 +82,26 @@ If a function both decides something and touches the outside world, split it. Th
 - **Pure FP is fake** — computers fundamentally have state: the von Neumann machine is one big state in memory plus instructions that mutate it, input is non-deterministic, and any output forces a side effect. Pure functional programming is mostly academic. This pattern is the extraction that survives that fact: purity inside, effects at the edge.
 - **Functors** — named in the video, never explained: a mappable container. A functor promises `map` and nothing more — `Option`, `List`, `Result` are the everyday ones. Do not confuse it with a monad: functors are never *bound*; `bind` (`flatMap`) is the monad operation.
 
+### From the third video (CodeBing, "Atomic Does Not Mean Thread-Safe")
+
+- **The oversell race** — the motivating example: one item left, two threads both check the stock and find one, both complete the purchase. Every read and write is atomic, nothing tears, no operation runs incorrectly — and the program is still wrong. The bug is not in any single operation; it is in the sequence.
+- **What atomic actually guarantees** — a single operation is indivisible: other threads never see a half-written value or a result mixed from old and new data. The guarantee applies to one operation only. It does not extend to a sequence of operations.
+- **The read-modify-write gap** — two threads increment one counter as separate load/compute/store steps: both read 0, both compute 1, both store 1. Final value 1, expected 2. Each step is atomic; the whole increment is not.
+- **True atomic RMW: fetch_add** — one indivisible read-modify-write operation. Two threads cannot both increment from the same old value, because the read, the modify, and the write happen as one step.
+- **Atomicity is not visibility or ordering** — a producer writes `data`, then sets an atomic flag `ready`; a consumer sees `ready` and reads `data`. With relaxed ordering, the consumer may see the flag and still not see the data — relaxed guarantees atomicity and modification order for that object only, and establishes no synchronization between the threads. The concurrent access to plain `data` is a data race, and the behavior is undefined.
+- **Release/acquire, and seq_cst as the default** — a release store publishes, an acquire load observes: when the acquire load reads the value the release store wrote, a synchronizes-with relationship is established and the writer's earlier writes become visible to the reader. Sequentially consistent is the C++ default — the strongest ordering and the easiest to understand. If you choose relaxed, you must know exactly what ordering you are giving up and why the program is still correct. Even seq_cst does not turn several operations into one atomic operation, and does not fix wrong business logic.
+- **Check-then-act** — the general race class: check a condition, then act on it. The check and the act are two separate moments, and the value can be stale by the time you act. "Every step may be correct, but these steps combined are incorrect."
+- **CAS as the merge** — compare-and-swap merges the check and the modification into one atomic step: change the value only if it still equals what you expect, otherwise fail and report what you actually saw. In C++, `compare_exchange_weak` in a loop. Thread A swaps the stock 1→0; thread B's CAS fails, sees 0, and on the next iteration the purchase condition no longer holds. Only one thread buys the last item.
+- **Atomics vs mutexes are not opposing tools** — atomics are for single operations, increments, state transitions, conditional updates. When several variables must hold together, a mutex is usually the better fit: a bank withdrawal needs the whole withdrawal protected, not a single read or write. A mutex protects the entire critical section and is usually simpler and more reliable than coordinating several atomic variables.
+- **Atomics are not automatically faster** — atomic operations need hardware coordination. Cores repeatedly modifying the same atomic contend for the same cache line, which keeps moving from core to core; every read-modify-write waits for the line. A frequently contended atomic is not cheap. Making every shared variable atomic does not fix the logic problem and may cost performance.
+
+### From the fourth video (The Serious CTO, "Atomic Operations: The Secret to Faster, Safer Code")
+
+- **The one-line definition** — an atomic operation "is performed from start to finish without the possibility of intervention." That is the whole video: 92 seconds, one definition, one loose example (bank balances "synchronized like rockets"). It adds nothing beyond the definition above — and its bank-balance example is the loose talk the third video dismantles, since a balance updated as separate atomic steps is the read-modify-write bug with money in it. The title's promise ("Faster, Safer Code") is not repeated here.
+
 ### Added — what the videos miss
 
-- **Functional core, imperative shell** — the architecture itself (Gary Bernhardt, "Boundaries", 2012). Both videos teach the techniques but never name the structure they serve; without it they stay scattered tricks.
+- **Functional core, imperative shell** — the architecture itself (Gary Bernhardt, "Boundaries", 2012). The videos teach the techniques but never name the structure they serve; without it they stay scattered tricks.
 - **Composition / pipelines** — data flows through small functions, each doing one transformation. The videos show `filter`/`map`/`sort` but never name composition; piping is the actual assembly mechanism.
 - **Fold / reduce** — the missing higher-order function: `filter` selects, `map` transforms, `fold` aggregates. Without it, every summary becomes a loop over a mutable accumulator.
 - **Option / Result types** — absence and failure as ordinary values (`Some`/`None`, `Ok`/`Err`) instead of null, exceptions, or sentinel returns. Keeps the core total: every input has a defined output.
@@ -99,6 +116,13 @@ If a function both decides something and touches the outside world, split it. Th
 - **FP in the small vs in the large** — DeRemer & Kron (1975): programming in the small is constructing the individual modules, programming in the large is structuring the system. Using FP techniques inside functions (small) is a different decision from FP architecture (large). The common compromise is FP in the small, OO in the large — with Rich Hickey's warning that the system then still inherits object-orientation's state problems at the large scale.
 - **Carmack's middle ground** — John Carmack (2012): "programming in a functional style provides benefits... whenever it is convenient" — from a hardcore C++ game developer, not a functional evangelist. The line he quotes from Michael Feathers says it best: "OO makes code understandable by encapsulating moving parts. FP makes code understandable by minimizing moving parts." This skill is the minimizing-moving-parts half, applied where it is convenient.
 - **Effects, when the shell gets complicated** — a plain shell is enough until effects interact or need test interpreters. The three classical answers are monad transformers (stack effects, pay `lift` boilerplate), free monads (the program as data, interpreted later — inspectable, optimizable, testable by a test interpreter), and tagless final (the program as an interface, the interpreter swapped at the call site). The modern answer is algebraic effects with handlers (Plotkin & Pretnar, 2009/2013): operations are declared, handlers interpret them, and the same program runs against a real interpreter or a test one. Reach for these only when the shell stops being thin; a shell with one database and one mailer does not need an effect system.
+- **Three separate guarantees: atomicity, visibility, composability** — "atomic" gives you only the first. Atomicity: one operation is indivisible (no tearing, no half-written values). Visibility: other threads can see the writes that happened before the atomic operation — that comes from release/acquire ordering, not from atomicity itself. Composability: a sequence of operations holds together as one unit — that comes from CAS, a transaction, or a mutex, never from making each step atomic. A correct concurrent shell needs all three, and each comes from a different mechanism. Confusing them is the whole mistake the third video corrects.
+- **The ABA problem — CAS's hole** — a location reads A, another thread writes B then A again, and a later compare-and-swap succeeds as if nothing changed: it commits against state that was secretly replaced underneath it. The fixes are tagged pointers (compare value + counter in one double-wide CAS), load-linked/store-conditional, or hazard pointers. It only bites in hand-rolled lock-free structures with recycled pointers — if you use a mutex, a channel, or a vetted lock-free structure, someone already solved it for you.
+- **Clojure atoms vs refs/STM — the functional answer to shared mutable state** — an atom is the shell's single-value commit: `swap!` takes a pure function, applies it with compare-and-swap, and retries on conflict. Because the function may run more than once, it *must* be side-effect free — the mechanism enforces the purity this skill asks for by convention. A ref is the answer when one atomic is not enough: several refs change together inside one `dosync` transaction, all or nothing, retried on conflict. Atoms are for one independent value; refs are for invariants that span several values.
+- **The actor model and the single-writer principle — the no-shared-state answer** — instead of synchronizing shared state, remove it. An actor owns its state, never shares memory, and processes one message at a time (Hewitt, 1973; Erlang, 1986; Elixir's GenServer). The single-writer principle (Thompson, 2011; LMAX Disruptor) is the same rule at the systems level: each piece of data is owned by exactly one execution context for all mutations, and everyone else sends it requests. The race disappears because there is nothing to race on.
+- **Event sourcing — the log-level answer** — append immutable events to a log and derive the current state by folding over them — the same `fold` as above, applied to persistence. The commit is one append guarded by an expected version, which is compare-and-swap at the log level: a writer with a stale version fails and retries. The decision is an event, the state is a derived value, and the whole history is the audit trail.
+- **Rust's Send/Sync — the compile-time answer** — data races are a type error. `Send` means ownership of a value can move to another thread; `Sync` means a reference to it can be shared. The compiler derives both from the fields, so unsynchronized shared mutation does not compile. `Arc<Mutex<T>>` owns the data behind the lock — you can only reach it through the guard — and atomics are for single values: invariants across several variables still need a mutex.
+- **Contended atomics cost — cache lines and false sharing** — a core must own a whole 64-byte cache line exclusively to write any byte of it, so a contended atomic read-modify-write is a coherence round trip, not a one-cycle add: measured around 20 cycles uncontended versus 120–430 contended (2013 hardware). False sharing makes it worse — independent variables that happen to share a cache line contend as if they were one variable. This is why a single writer often beats contended atomics, and why "make everything atomic" is not a performance strategy.
 
 ## Applying it at a boundary
 
@@ -146,6 +170,26 @@ pipeline = bind(parse_order(raw),
            lambda o: confirm(o)))
 ```
 
+**Committing the decision: the shell's act step must be atomic when the world is concurrent.** The core decides on a snapshot — a value it was given. Between the decision and the commit, another thread can move the world: the stock the core checked may already be sold. A shell that reads, decides, and writes as separate steps reintroduces the race the core was supposed to eliminate. The commit has to be conditional: try to install the core's result, and if the world moved, re-read and let the core decide again on fresh state. One atomic operation is enough when the commit touches one value; when it touches several values that must hold together, use one transaction, one mutex around the critical section, or one event-log append with an expected version — never several independent atomics.
+
+```go
+// Shell: commit the core's decision conditionally — retry if the world moved.
+var inventory atomic.Int64 // shell-owned state; the core never sees it
+
+for {
+    stock := inventory.Load()
+    if stock <= 0 {
+        return errors.New("out of stock") // core decided "no sale" on this snapshot
+    }
+    if inventory.CompareAndSwap(stock, stock-1) {
+        break // committed: stock was still what the core decided on
+    }
+    // Someone else bought it first: loop, re-read, decide again on fresh state.
+}
+```
+
+The same shape in Clojure is one line — and the mechanism enforces the purity: `(swap! inventory update :stock dec)` applies a pure function with compare-and-swap and retries it on conflict, so the function must be side-effect free. When one value is not enough, the next rung is a transaction (`dosync` over refs), a mutex, or a single-writer owner that takes requests instead of sharing the state.
+
 Testing split: the core gets many fast unit tests (no mocks, no setup) plus property-based tests; the shell gets a few coarse integration tests. Never mock the core — if a test needs a mock, the boundary is in the wrong place.
 
 ## When the shell gets complicated
@@ -169,11 +213,16 @@ A thin shell needs nothing more than the four steps above. Two signs it is no lo
 - **Purity as a crusade** — rewriting the whole program in a pure style because purity is the goal. The goal is fewer state bugs, not zero state. The shell exists because the machine has state.
 - **Effect machinery for a thin shell** — free monads, tagless final, or an effect system for a program with one database and one mailer. The shell is thin; keep it boring.
 - **Teaching the pattern with jargon** — explaining a pipeline with "monads binding functors" instead of "values in, values out." The math is real; it is also the reason people walk away. Name the idea.
+- **"Atomic means thread-safe"** — making every read and write atomic and assuming the sequence is safe. The check-then-act race survives: each step is atomic, the whole is not. Atomicity is one guarantee; visibility and composability are separate.
+- **Two atomics for one invariant** — splitting one invariant across two atomic variables (or two atoms) and updating them separately. Either hold the whole invariant in one value, commit it in one transaction, guard it with one mutex, or give it one owning writer.
+- **Atomics everywhere for speed** — turning every shared variable atomic as a performance move. A contended atomic costs cache-line round trips; a hot atomic is often slower than a mutex, and a single writer beats both. Measure before reaching for atomics, and never use them to fix a logic race.
 
 ## References
 
 - Coderized, "The purest coding style, where bugs are near impossible" (2023) — https://www.youtube.com/watch?v=HlgG395PQWw
 - CodeAesthetic, "Dear Functional Bros" (2023) — https://www.youtube.com/watch?v=nuML9SmdbJ4
+- CodeBing, "Atomic Does Not Mean Thread-Safe" (2026) — https://www.youtube.com/watch?v=csH6FLKfSLw
+- The Serious CTO, "Atomic Operations: The Secret to Faster, Safer Code" (2024) — https://www.youtube.com/watch?v=rSkxtDsIL3w
 - Gary Bernhardt, "Boundaries" (RubyConf 2012) — https://www.rubyevents.org/talks/boundaries
 - Alexis King, "Parse, Don't Validate" (2019) — https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/
 - Anton van Straaten, the Qc Na koan on closures and objects, quoted in Mark Seemann, "SOLID: the next step is Functional" — https://blog.ploeh.dk/2014/03/10/solid-the-next-step-is-functional/
@@ -186,3 +235,9 @@ A thin shell needs nothing more than the four steps above. Two signs it is no lo
 - John Carmack, "In-Depth: Functional Programming in C++" (2012) — https://dev.travisvroman.com/articles/carmack_functional_programming_in_c.html
 - Frank DeRemer & Hans Kron, "Programming-in-the-Large Versus Programming-in-the-Small" (1975)
 - John Backus, "Can Programming Be Liberated from the von Neumann Style?" (Turing Award lecture, 1977)
+- cppreference, "std::memory_order" — https://en.cppreference.com/w/cpp/atomic/memory_order.html
+- Clojure, "Concurrency and Parallelism" — https://clojure-doc.org/articles/language/concurrency_and_parallelism/
+- Carl Hewitt, "A Universal Modular Actor Formalism for Artificial Intelligence" (IJCAI 1973)
+- Martin Thompson, "Single Writer Principle" (Mechanical Sympathy, 2011); LMAX Disruptor technical paper — https://lmax-exchange.github.io/disruptor/disruptor.html
+- The Rust Programming Language, ch. 16 ("Fearless Concurrency") — https://doc.rust-lang.org/book/ch16-00-concurrency.html
+- Herb Sutter, "Eliminate False Sharing" (Dr. Dobb's, 2009) — https://jacobfilipp.com/DrDobbs/articles/DDJ/2009/0905/0905ec01/0905ec01.html
